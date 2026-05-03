@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { query } = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 
@@ -21,10 +22,11 @@ router.post('/register', async (req, res, next) => {
     }
 
     const hash = await bcrypt.hash(password, 10);
+    const id = crypto.randomUUID();
     const result = await query(
-      `INSERT INTO users (username, email, password_hash, display_name)
-       VALUES ($1, $2, $3, $4) RETURNING id, username, email, display_name, role, created_at`,
-      [username, email, hash, displayName]
+      `INSERT INTO users (id, username, email, password_hash, display_name)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id, username, email, display_name, role, created_at`,
+      [id, username, email, hash, displayName]
     );
 
     const user = result.rows[0];

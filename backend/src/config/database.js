@@ -17,24 +17,38 @@ db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
 // 转换 PostgreSQL 风格参数 ($1, $2) 为 SQLite 风格 (?)
+// PostgreSQL: $1, $2 引用按位置的参数，$1可多次出现，值相同
+// SQLite: 每个 ? 都是独立参数
 function convertParams(sql, params) {
-  // 简单替换 $1, $2, ... 为 ?
-  const converted = sql.replace(/\$(\d+)/g, '?');
-  return { sql: converted, params: params || [] };
+  if (!params || params.length === 0) {
+    return { sql: sql.replace(/\$\d+/g, ''), params: [] };
+  }
+  const expandedParams = [];
+  const converted = sql.replace(/\$(\d+)/g, (match, idx) => {
+    const n = parseInt(idx, 10);
+    expandedParams.push(params[n - 1]); // $1 → params[0]
+    return '?';
+  });
+  return { sql: converted, params: expandedParams };
 }
 
 // 兼容原有 query 接口
 async function query(text, params) {
+  let convertedSql = '';
+  let args = [];
   try {
-    const { sql, params: args } = convertParams(text, params);
-    const stmt = db.prepare(sql);
+    const result = convertParams(text, params);
+    convertedSql = result.sql;
+    args = result.params;
+    const stmt = db.prepare(convertedSql);
 
-    if (sql.trim().toUpperCase().startsWith('SELECT') ||
-        sql.trim().toUpperCase().startsWith('WITH') ||
-        sql.trim().toUpperCase().startsWith('RETURNING')) {
+    if (convertedSql.trim().toUpperCase().startsWith('SELECT') ||
+        convertedSql.trim().toUpperCase().startsWith('WITH') ||
+        convertedSql.trim().toUpperCase().startsWith('RETURNING') ||
+        convertedSql.toUpperCase().includes('RETURNING')) {
       const rows = stmt.all(...args);
       return { rows };
-    } else if (sql.trim().toUpperCase().startsWith('INSERT')) {
+    } else if (convertedSql.trim().toUpperCase().startsWith('INSERT')) {
       const info = stmt.run(...args);
       return { rows: [{ id: info.lastInsertRowid.toString() }] };
     } else {
@@ -42,7 +56,7 @@ async function query(text, params) {
       return { rows: [{ id: info.lastInsertRowid?.toString() }] };
     }
   } catch (err) {
-    console.error('SQL Error:', err.message, '\n  SQL:', sql);
+    console.error('SQL Error:', err.message, '\n  SQL:', convertedSql, '\n  Params:', args);
     throw err;
   }
 }
